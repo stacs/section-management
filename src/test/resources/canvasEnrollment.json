@@ -1,0 +1,11 @@
+{
+  "id": "1",
+  "user_id": "100",
+  "course_id": "10",
+  "type": "TeacherEnrollment",
+  "role": "TeacherEnrollment",
+  "enrollment_state": "deleted",
+  "sis_course_id": "sis-course-10",
+  "sis_section_id": null,
+  "sis_user_id": "user"
+}

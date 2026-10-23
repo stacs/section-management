@@ -2,6 +2,8 @@ package edu.virginia.its.canvas.section.api;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import edu.virginia.its.canvas.lti.util.Constants;
 import edu.virginia.its.canvas.section.SectionManagementApplication;
@@ -60,6 +62,99 @@ class CanvasApiTest {
     assertEquals("1232", course.term().sisTermId());
     RecordedRequest request = mockBackEnd.takeRequest();
     assertEquals("/courses/1?include%5B%5D=term", request.getPath());
+  }
+
+  @Test
+  void testCrosslistSection_noTotalStudents() throws Exception {
+    // Canvas only includes total_students when it's requested
+    String json =
+        StreamUtils.copyToString(
+            new ClassPathResource("canvasSectionCrosslist.json").getInputStream(),
+            Charset.defaultCharset());
+    mockBackEnd.enqueue(
+        new MockResponse().setBody(json).addHeader("Content-Type", "application/json"));
+    CanvasResponses.CanvasSection section = canvasApi.crosslistSection("5", "2");
+    assertNotNull(section);
+    assertEquals("2", section.courseId());
+    assertEquals(0, section.totalStudents());
+    RecordedRequest request = mockBackEnd.takeRequest();
+    assertEquals("/sections/5/crosslist/2", request.getPath());
+  }
+
+  @Test
+  void testGetCourseSections() throws Exception {
+    String json =
+        StreamUtils.copyToString(
+            new ClassPathResource("canvasSections.json").getInputStream(),
+            Charset.defaultCharset());
+    mockBackEnd.enqueue(
+        new MockResponse().setBody(json).addHeader("Content-Type", "application/json"));
+    List<CanvasResponses.CanvasSection> sections = canvasApi.getCourseSections("10");
+    assertEquals(2, sections.size());
+    CanvasResponses.CanvasSection section1 = sections.get(0);
+    assertEquals("1", section1.id());
+    assertEquals("1248_PHYS_1050-001_CGAS", section1.sisSectionId());
+    assertNull(section1.crosslistedCourseId());
+    assertEquals(25, section1.totalStudents());
+    CanvasResponses.CanvasSection section2 = sections.get(1);
+    assertEquals("20", section2.crosslistedCourseId());
+    assertEquals(0, section2.totalStudents());
+    RecordedRequest request = mockBackEnd.takeRequest();
+    assertEquals(
+        "/courses/10/sections?per_page=100&include%5B%5D=total_students", request.getPath());
+  }
+
+  @Test
+  void testCrosslistSection_error() {
+    mockBackEnd.enqueue(new MockResponse().setResponseCode(404));
+    // SectionManagementService relies on this throwing to report the failure to the user
+    assertThrows(Exception.class, () -> canvasApi.crosslistSection("5", "2"));
+  }
+
+  @Test
+  void testDeCrosslistSection_error() {
+    mockBackEnd.enqueue(new MockResponse().setResponseCode(404));
+    assertThrows(Exception.class, () -> canvasApi.deCrosslistSection("5"));
+  }
+
+  @Test
+  void testGetCourseEnrollments() throws Exception {
+    String json =
+        StreamUtils.copyToString(
+            new ClassPathResource("canvasEnrollments.json").getInputStream(),
+            Charset.defaultCharset());
+    mockBackEnd.enqueue(
+        new MockResponse().setBody(json).addHeader("Content-Type", "application/json"));
+    List<CanvasResponses.Enrollment> enrollments = canvasApi.getCourseEnrollments("10");
+    assertEquals(2, enrollments.size());
+    CanvasResponses.Enrollment enrollment = enrollments.get(0);
+    assertEquals("1", enrollment.id());
+    assertEquals("TeacherEnrollment", enrollment.role());
+    assertEquals("user", enrollment.sisUserId());
+    RecordedRequest request = mockBackEnd.takeRequest();
+    assertEquals("/courses/10/enrollments?per_page=100", request.getPath());
+  }
+
+  @Test
+  void testDeleteUserEnrollment() throws Exception {
+    String json =
+        StreamUtils.copyToString(
+            new ClassPathResource("canvasEnrollment.json").getInputStream(),
+            Charset.defaultCharset());
+    mockBackEnd.enqueue(
+        new MockResponse().setBody(json).addHeader("Content-Type", "application/json"));
+    CanvasResponses.Enrollment enrollment = canvasApi.deleteUserEnrollment("10", "1");
+    assertNotNull(enrollment);
+    assertEquals("deleted", enrollment.enrollmentState());
+    RecordedRequest request = mockBackEnd.takeRequest();
+    assertEquals("DELETE", request.getMethod());
+    assertEquals("/courses/10/enrollments/1?task=delete", request.getPath());
+  }
+
+  @Test
+  void testDeleteUserEnrollment_error() {
+    mockBackEnd.enqueue(new MockResponse().setResponseCode(500));
+    assertThrows(Exception.class, () -> canvasApi.deleteUserEnrollment("10", "1"));
   }
 
   @Test

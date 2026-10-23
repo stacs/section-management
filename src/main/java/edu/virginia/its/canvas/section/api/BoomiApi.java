@@ -2,16 +2,10 @@ package edu.virginia.its.canvas.section.api;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonFormat.Shape;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ArrayNode;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.google.common.collect.Lists;
 import edu.virginia.its.canvas.section.model.BoomiRequests.CanvasWaitlist;
 import edu.virginia.its.canvas.section.model.BoomiRequests.CanvasWaitlistStatus;
 import edu.virginia.its.canvas.section.model.BoomiResponses.SisSection;
-import java.io.IOException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -22,10 +16,17 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.env.Environment;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Component;
-import org.springframework.web.reactive.function.client.ClientResponse;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Mono;
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
 
 @Component
 public class BoomiApi {
@@ -49,10 +50,13 @@ public class BoomiApi {
     this.maxSectionsPerRequest = maxSectionsPerRequest;
     boomiApi = WebClient.create(boomiUrl);
     requestTimeout = Duration.ofSeconds(boomiApiTimeout);
-    objectMapper = new ObjectMapper();
-    boomiApiToken = environment.getProperty("ltitool.boomi.apiToken");
     // Boomi expects the waitlist Boolean to be a String
-    objectMapper.configOverride(Boolean.class).setFormat(JsonFormat.Value.forShape(Shape.STRING));
+    objectMapper =
+        JsonMapper.builder()
+            .withConfigOverride(
+                Boolean.class, o -> o.setFormat(JsonFormat.Value.forShape(Shape.STRING)))
+            .build();
+    boomiApiToken = environment.getProperty("ltitool.boomi.apiToken");
     log.info("Boomi API URL: {}", boomiUrl);
     log.info("Boomi API Timeout: {}", boomiApiTimeout);
     log.info("Boomi Max Sections Per Request: {}", maxSectionsPerRequest);
@@ -94,8 +98,8 @@ public class BoomiApi {
                     s -> {
                       try {
                         return new ObjectMapper()
-                            .readValue(s.traverse(), new TypeReference<List<SisSection>>() {});
-                      } catch (IOException e) {
+                            .convertValue(s, new TypeReference<List<SisSection>>() {});
+                      } catch (JacksonException | IllegalArgumentException e) {
                         log.error("Error while deserializing waitlist sections json", e);
                         return new ArrayList<SisSection>();
                       }
@@ -116,21 +120,21 @@ public class BoomiApi {
         ObjectNode body = objectMapper.createObjectNode();
         ArrayNode waitlists = objectMapper.valueToTree(canvasWaitlists);
         body.set("waitlists", waitlists);
-        ClientResponse response =
+        ResponseEntity<String> response =
             boomiApi
                 .post()
                 .uri("ws/rest/uvacanvas/canvasWaitlist")
                 .header("X-API-KEY", boomiApiToken)
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(body)
-                .exchange()
+                .exchangeToMono(clientResponse -> clientResponse.toEntity(String.class))
                 .block(requestTimeout);
         if (response != null) {
-          if (!HttpStatus.OK.equals(response.statusCode())) {
+          if (!HttpStatus.OK.equals(response.getStatusCode())) {
             log.error(
                 "Received a '{}' response from server with JSON '{}' when attempting to set SIS waitlisted sections",
-                response.statusCode(),
-                response.bodyToMono(String.class));
+                response.getStatusCode(),
+                response.getBody());
           }
         } else {
           log.error(

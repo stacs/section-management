@@ -1,8 +1,15 @@
 package edu.virginia.its.canvas.section.controller;
 
 import static org.hamcrest.Matchers.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.model;
 
@@ -17,19 +24,23 @@ import edu.virginia.its.canvas.section.model.SectionDTO;
 import edu.virginia.its.canvas.section.model.TermDTO;
 import edu.virginia.its.canvas.section.service.SectionManagementService;
 import edu.virginia.its.canvas.section.service.WaitlistedSectionService;
+import jakarta.servlet.http.Cookie;
+import java.nio.charset.StandardCharsets;
 import java.util.*;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.security.core.authority.AuthorityUtils;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.core.user.DefaultOAuth2User;
 import org.springframework.security.oauth2.core.user.OAuth2User;
+import org.springframework.session.Session;
+import org.springframework.session.SessionRepository;
 import org.springframework.test.context.ContextConfiguration;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import uk.ac.ox.ctl.lti13.lti.Claims;
 import uk.ac.ox.ctl.lti13.security.oauth2.client.lti.authentication.OidcAuthenticationToken;
@@ -38,10 +49,11 @@ import uk.ac.ox.ctl.lti13.security.oauth2.client.lti.authentication.OidcAuthenti
 @AutoConfigureMockMvc
 @ContextConfiguration(classes = {SectionManagementApplication.class, SecurityConfig.class})
 class SectionManagementControllerTest {
-  @MockBean private SectionManagementService sectionManagementService;
-  @MockBean private WaitlistedSectionService waitlistedSectionService;
+  @MockitoBean private SectionManagementService sectionManagementService;
+  @MockitoBean private WaitlistedSectionService waitlistedSectionService;
 
   @Autowired private MockMvc mockMvc;
+  @Autowired private SessionRepository<?> sessionRepository;
 
   @Test
   void testController_noAuth() throws Exception {
@@ -179,7 +191,7 @@ class SectionManagementControllerTest {
     when(sectionManagementService.getCourse("123")).thenReturn(course);
     when(sectionManagementService.getUsersTeachingSections(username)).thenReturn(sectionDTOS);
     this.mockMvc
-        .perform(get("/index"))
+        .perform(get("/index").cookie(sessionCookie(sessionRepository)))
         .andExpect(status().isOk())
         .andExpect(view().name("index"))
         .andExpect(model().attribute("courseName", course.name()))
@@ -201,6 +213,185 @@ class SectionManagementControllerTest {
                 .attribute(
                     "sectionManagementForm",
                     hasProperty("sectionsToKeep", contains("1", "3", "2"))));
+  }
+
+  @Test
+  void testApplyChanges_noAuth() throws Exception {
+    this.mockMvc.perform(post("/apply-changes").with(csrf())).andExpect(status().isForbidden());
+  }
+
+  @Test
+  void testApplyChanges_noCsrf() throws Exception {
+    List<String> roles = new ArrayList<>();
+    roles.add("ROLE_INSTRUCTOR");
+    SecurityContextHolder.getContext().setAuthentication(getToken(roles, "user", "123"));
+    this.mockMvc.perform(post("/apply-changes")).andExpect(status().isForbidden());
+  }
+
+  @Test
+  void testApplyChanges() throws Exception {
+    List<String> roles = new ArrayList<>();
+    roles.add("ROLE_INSTRUCTOR");
+    String username = "user";
+    String currentCourseId = "123";
+    SecurityContextHolder.getContext()
+        .setAuthentication(getToken(roles, username, currentCourseId));
+
+    List<SectionDTO> sectionDTOS = getApplyChangesSections(currentCourseId);
+    SectionDTO originalSection = sectionDTOS.get(0);
+    SectionDTO crosslistedSectionToRemove = sectionDTOS.get(1);
+    SectionDTO crosslistedSectionToKeep = sectionDTOS.get(2);
+    SectionDTO otherCourseSectionToAdd = sectionDTOS.get(3);
+    when(sectionManagementService.getUsersTeachingSections(username)).thenReturn(sectionDTOS);
+    when(sectionManagementService.deCrosslistSection(crosslistedSectionToRemove)).thenReturn(true);
+    when(sectionManagementService.crosslistSection(otherCourseSectionToAdd, currentCourseId))
+        .thenReturn(true);
+
+    this.mockMvc
+        .perform(
+            post("/apply-changes")
+                .with(csrf())
+                .param("sectionsToKeep", "1", "3")
+                .param("sectionsToAdd", "4")
+                // Section 1 doesn't have a waitlist yet and section 3 has one that's being removed
+                .param("waitlistsToAdd", "sis-section-id-1"))
+        .andExpect(status().isOk())
+        .andExpect(view().name("success"))
+        .andExpect(model().attribute("sectionsToRemove", contains(crosslistedSectionToRemove)))
+        .andExpect(model().attribute("sectionsToRemoveErrors", empty()))
+        .andExpect(model().attribute("sectionsToAdd", contains(otherCourseSectionToAdd)))
+        .andExpect(model().attribute("sectionsToAddErrors", empty()))
+        .andExpect(model().attribute("waitlistedSectionsToAdd", contains(originalSection)))
+        .andExpect(
+            model().attribute("waitlistedSectionsToRemove", contains(crosslistedSectionToKeep)));
+
+    // Sections that were originally created in the current course are never removed
+    verify(sectionManagementService, never()).deCrosslistSection(originalSection);
+    verify(waitlistedSectionService).addWaitlistSections(username, List.of(originalSection));
+    verify(waitlistedSectionService)
+        .removeWaitlistSections(username, List.of(crosslistedSectionToKeep));
+  }
+
+  @Test
+  void testApplyChanges_errors() throws Exception {
+    List<String> roles = new ArrayList<>();
+    roles.add("ROLE_INSTRUCTOR");
+    String username = "user";
+    String currentCourseId = "123";
+    SecurityContextHolder.getContext()
+        .setAuthentication(getToken(roles, username, currentCourseId));
+
+    List<SectionDTO> sectionDTOS = getApplyChangesSections(currentCourseId);
+    SectionDTO crosslistedSectionToRemove = sectionDTOS.get(1);
+    SectionDTO otherCourseSectionToAdd = sectionDTOS.get(3);
+    when(sectionManagementService.getUsersTeachingSections(username)).thenReturn(sectionDTOS);
+    when(sectionManagementService.deCrosslistSection(any())).thenReturn(false);
+    when(sectionManagementService.crosslistSection(any(), anyString())).thenReturn(false);
+
+    this.mockMvc
+        .perform(
+            post("/apply-changes")
+                .with(csrf())
+                .param("sectionsToKeep", "1", "3")
+                .param("sectionsToAdd", "4")
+                // Leave the waitlists as they are
+                .param("waitlistsToAdd", "sis-section-id-3"))
+        .andExpect(status().isOk())
+        .andExpect(view().name("success"))
+        .andExpect(
+            model().attribute("sectionsToRemoveErrors", contains(crosslistedSectionToRemove)))
+        .andExpect(model().attribute("sectionsToAddErrors", contains(otherCourseSectionToAdd)))
+        .andExpect(model().attributeDoesNotExist("waitlistedSectionsToAdd"))
+        .andExpect(model().attributeDoesNotExist("waitlistedSectionsToRemove"));
+
+    verify(waitlistedSectionService, never()).addWaitlistSections(anyString(), anyList());
+    verify(waitlistedSectionService, never()).removeWaitlistSections(anyString(), anyList());
+  }
+
+  private List<SectionDTO> getApplyChangesSections(String currentCourseId) {
+    TermDTO termDTO = new TermDTO("sis-term-id", "Test Term");
+    // Originally created in the current course, so it can't be removed
+    SectionDTO section1 =
+        new SectionDTO(
+            "1",
+            "sis-section-id-1",
+            "Section 1",
+            currentCourseId,
+            "sis-course-id-123",
+            termDTO,
+            1,
+            false,
+            null,
+            true,
+            false,
+            0);
+    SectionDTO section2 =
+        new SectionDTO(
+            "2",
+            "sis-section-id-2",
+            "Section 2",
+            currentCourseId,
+            "sis-course-id-123",
+            termDTO,
+            2,
+            true,
+            "321",
+            true,
+            false,
+            0);
+    SectionDTO section3 =
+        new SectionDTO(
+            "3",
+            "sis-section-id-3",
+            "Section 3",
+            currentCourseId,
+            "sis-course-id-123",
+            termDTO,
+            3,
+            true,
+            "321",
+            true,
+            true,
+            4);
+    SectionDTO section4 =
+        new SectionDTO(
+            "4",
+            "sis-section-id-4",
+            "Section 4",
+            "321",
+            "sis-course-id-321",
+            termDTO,
+            4,
+            false,
+            null,
+            true,
+            false,
+            0);
+    SectionDTO section5 =
+        new SectionDTO(
+            "5",
+            "sis-section-id-5",
+            "Section 5",
+            "321",
+            "sis-course-id-321",
+            termDTO,
+            5,
+            false,
+            null,
+            true,
+            false,
+            0);
+    return List.of(section1, section2, section3, section4, section5);
+  }
+
+  // A real user always has a session from the LTI login before reaching a page, and Spring Session
+  // can't create one mid-render (e.g. for the form's CSRF token) once the response is committed
+  private <S extends Session> Cookie sessionCookie(SessionRepository<S> repository) {
+    S session = repository.createSession();
+    repository.save(session);
+    return new Cookie(
+        "SESSION",
+        Base64.getEncoder().encodeToString(session.getId().getBytes(StandardCharsets.UTF_8)));
   }
 
   private CanvasAuthenticationToken getToken(List<String> roles, String username, String courseId) {

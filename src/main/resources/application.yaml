@@ -20,8 +20,25 @@ spring:
       load-on-startup: 1
   profiles:
     active: local
+  security:
+    oauth2:
+      client:
+        registration:
+          section-management:
+            client-id: ${lti.clientId}
+            client-secret: unused
+            authorization-grant-type: implicit
+            scope: openid
+            redirect-uri: "{baseUrl}/lti/login"
+        provider:
+          section-management:
+            authorization-uri: ${canvas.baseUrl}/api/lti/authorize_redirect
+            token-uri: ${canvas.baseUrl}/login/oauth2/token
+            jwk-set-uri: ${canvas.baseUrl}/api/lti/security/jwks
+            user-name-attribute: sub
 
 ltitool:
+  privateKey: ${privateKey}
   baseUrl: ${baseUrl}
   boomi:
     apiToken: ${boomi.apiToken}

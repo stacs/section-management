@@ -10,6 +10,22 @@ spring:
   mvc:
     servlet:
       load-on-startup: 1
+  security:
+    oauth2:
+      client:
+        registration:
+          section-management:
+            client-id: 123
+            client-secret: unused
+            authorization-grant-type: implicit
+            scope: openid
+            redirect-uri: "{baseUrl}/lti/login"
+        provider:
+          section-management:
+            authorization-uri: https://canvas.instructure.com/api/lti/authorize_redirect
+            token-uri: https://canvas.instructure.com/login/oauth2/token
+            jwk-set-uri: https://canvas.instructure.com/api/lti/security/jwks
+            user-name-attribute: sub
 
 ltitool:
   baseUrl: https://localhost
@@ -22,3 +38,15 @@ ltitool:
     apiToken: 1234
     apiTimeout: 15
   toolName: section-management
+  # TEST-ONLY 512-bit key, just enough to get through startup.
+  privateKey: |
+    -----BEGIN PRIVATE KEY-----
+    MIIBUwIBADANBgkqhkiG9w0BAQEFAASCAT0wggE5AgEAAkEA21FlBdP3M61vE8h0
+    9r4+c/GFHsPWDERrZxrtDaM2/ZX0ko1qaEAZgL0x6gXTP0nNTQscf57Td50ZOnrb
+    lsU9pQIDAQABAkAzft0VjTuR6rsWDg9IkErhtmfnXVw47Se6wdu/Q/95cvjVmUHd
+    6Z4SgtxHb/8yHYKu6jeeEKKwDf8LkCseWKSBAiEA+keTPgI13WW6XHTokOA4F7NN
+    UcoWfKiypuT9BQOzcgkCIQDgVKh28XYJ3JN0/rm66pphWNg8GQOAhU4lg8DwFgjl
+    vQIgcwSNsEOHyZVEjdTURDAm1w15jQrYRrWoVHaLqNBImTECIGtBTsJ/s/YHFiFr
+    4JUzsdg1SD2DoB8EnVZmZgrkHiDpAiBlHB+atwhAyhcHWT7aEZorLc//99XZKi6D
+    FGnN18ETCQ==
+    -----END PRIVATE KEY-----

@@ -1,0 +1,24 @@
+[
+  {
+    "id": "1",
+    "user_id": "100",
+    "course_id": "10",
+    "type": "TeacherEnrollment",
+    "role": "TeacherEnrollment",
+    "enrollment_state": "active",
+    "sis_course_id": "sis-course-10",
+    "sis_section_id": null,
+    "sis_user_id": "user"
+  },
+  {
+    "id": "2",
+    "user_id": "200",
+    "course_id": "10",
+    "type": "TaEnrollment",
+    "role": "TaEnrollment",
+    "enrollment_state": "active",
+    "sis_course_id": "sis-course-10",
+    "sis_section_id": null,
+    "sis_user_id": "other-user"
+  }
+]
