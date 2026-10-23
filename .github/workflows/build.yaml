@@ -8,16 +8,25 @@ permissions:
 
 jobs:
   maven-build:
-    uses: stacs/actions/.github/workflows/maven-install.yaml@v1
+    uses: stacs/actions/.github/workflows/maven-install.yaml@v4
     secrets: inherit
-  aws-deploy-dev:
-    uses: stacs/actions/.github/workflows/aws-deploy-dev.yaml@v1
+  docker-build:
+    uses: stacs/actions/.github/workflows/docker-build.yaml@v4
     needs: maven-build
-    secrets: inherit
     with:
       aws_region: us-east-1
       ecr_repository_name: section-management
-      ecs_task_definition_name: section-management
+    secrets:
+      ecr_push_role: ${{ secrets.AWS_DEV_ROLE }}
+  aws-deploy-dev:
+    uses: stacs/actions/.github/workflows/aws-deploy.yaml@v4
+    needs: docker-build
+    with:
+      aws_region: us-east-1
+      ecs_task_definition_file: .aws/task-definition.json
       ecs_container_name: section-management-container
       ecs_service_name: section-management-service
       ecs_cluster_name: lti-tools
+      image_name: ${{ needs.docker-build.outputs.image }}
+    secrets:
+      deploy_role: ${{ secrets.AWS_DEV_ROLE }}

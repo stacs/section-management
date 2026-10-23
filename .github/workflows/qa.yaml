@@ -17,15 +17,25 @@ permissions:
   contents: read    # This is required by AWS for actions/checkout
 
 jobs:
-  qa-deploy:
-    uses: stacs/actions/.github/workflows/aws-deploy-qa.yaml@v1
-    secrets: inherit
+  docker-copy:
+    uses: stacs/actions/.github/workflows/docker-copy.yaml@v4
     with:
       aws_region: us-east-1
       ecr_repository_name: section-management
-      ecs_task_definition_name: section-management
+      old_image_name: ${{inputs.dev_image_name}}
+      new_image_name: ${{inputs.qa_image_name}}
+    secrets:
+      old_image_role: ${{ secrets.AWS_DEV_ROLE }}
+      new_image_role: ${{ secrets.AWS_QA_ROLE }}
+  qa-aws-deploy:
+    uses: stacs/actions/.github/workflows/aws-deploy.yaml@v4
+    needs: docker-copy
+    with:
+      aws_region: us-east-1
+      ecs_task_definition_file: .aws/task-definition.json
       ecs_container_name: section-management-container
       ecs_service_name: section-management-service
       ecs_cluster_name: lti-tools
-      dev_image_name: ${{inputs.dev_image_name}}
-      qa_image_name: ${{inputs.qa_image_name}}
+      image_name: ${{ needs.docker-copy.outputs.image }}
+    secrets:
+      deploy_role: ${{ secrets.AWS_QA_ROLE }}
