@@ -80,10 +80,28 @@ public class SectionManagementService {
   public List<Course> getUserCourses(String computingId) {
     // Need to remove courses that arent valid, maybe by using isValidTerm
     List<Course> courses = canvasApi.getUsersTeachingCourses(computingId);
+    // Canvas only includes a term's SIS ID for users who can read SIS data on the root account,
+    // which instructors and TAs can't. So the terms, with their SIS IDs, are looked up with the
+    // service account's token and swapped into the user's courses.
+    Map<String, Term> termIdToTermMap =
+        canvasApi.getTerms().stream()
+            .collect(Collectors.toMap(Term::id, Function.identity(), (first, second) -> first));
     // Remove duplicate courses from the list, because the way the Canvas API works
     // we pull the users Teacher courses and then the users TA courses so there may be
     // duplicates we need to trim
-    return courses.stream().distinct().toList();
+    return courses.stream().distinct().map(course -> withTerm(course, termIdToTermMap)).toList();
+  }
+
+  private Course withTerm(Course course, Map<String, Term> termIdToTermMap) {
+    if (course.term() == null || !termIdToTermMap.containsKey(course.term().id())) {
+      return course;
+    }
+    return new Course(
+        course.id(),
+        course.name(),
+        course.courseCode(),
+        course.sisCourseId(),
+        termIdToTermMap.get(course.term().id()));
   }
 
   public List<CanvasSection> getCanvasSectionsForCourses(List<Course> userCourses) {

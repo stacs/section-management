@@ -44,9 +44,12 @@ class SectionManagementServiceTest {
     Term wiseFall24 = new Term("2", "Wise Fall 2024", "2425FA");
     Term adminTerm = new Term("3", "Training/Admin Term", "9999");
     Term noSisTerm = new Term("4", "Default Term", null);
-    Course course1 = new Course("1", "Course 1", "C1", "sis-course-1", fall24);
-    Course course2 = new Course("2", "Course 2", "C2", "sis-course-2", wiseFall24);
-    Course course3 = new Course("3", "Course 3", "C3", "sis-course-3", adminTerm);
+    // The user's own token doesn't get term SIS IDs, so they come from the service account's
+    // term lookup
+    when(canvasApi.getTerms()).thenReturn(List.of(fall24, wiseFall24, adminTerm, noSisTerm));
+    Course course1 = new Course("1", "Course 1", "C1", "sis-course-1", withoutSisId(fall24));
+    Course course2 = new Course("2", "Course 2", "C2", "sis-course-2", withoutSisId(wiseFall24));
+    Course course3 = new Course("3", "Course 3", "C3", "sis-course-3", withoutSisId(adminTerm));
     Course course4 = new Course("4", "Course 4", "C4", "sis-course-4", noSisTerm);
     // Teacher and TA courses are fetched separately so the same course can come back twice
     when(canvasApi.getUsersTeachingCourses("user"))
@@ -93,6 +96,21 @@ class SectionManagementServiceTest {
     assertFalse(result2.isWaitlistDataFound());
     assertFalse(result2.isWaitlist());
     assertEquals(0, result2.getWaitlistStudents());
+  }
+
+  @Test
+  void testGetUserCourses_termNotFound() {
+    Term unknownTerm = new Term("5", "Unknown Term", null);
+    Course course = new Course("1", "Course 1", "C1", "sis-course-1", unknownTerm);
+    when(canvasApi.getUsersTeachingCourses("user")).thenReturn(List.of(course));
+    when(canvasApi.getTerms()).thenReturn(List.of(new Term("1", "Fall 2024", "1248")));
+
+    // A course whose term isn't in the lookup keeps the term Canvas gave it
+    assertEquals(List.of(course), sectionManagementService.getUserCourses("user"));
+  }
+
+  private static Term withoutSisId(Term term) {
+    return new Term(term.id(), term.name(), null);
   }
 
   @Test

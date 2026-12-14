@@ -139,6 +139,45 @@ class CanvasApiTest {
   }
 
   @Test
+  void testGetTerms_paging() throws Exception {
+    String json1 =
+        StreamUtils.copyToString(
+            new ClassPathResource("canvasTerms1.json").getInputStream(), Charset.defaultCharset());
+    String json2 =
+        StreamUtils.copyToString(
+            new ClassPathResource("canvasTerms2.json").getInputStream(), Charset.defaultCharset());
+    HttpUrl linkUrl = mockBackEnd.url("/paging");
+    mockBackEnd.enqueue(
+        new MockResponse()
+            .setBody(json1)
+            .addHeader("Content-Type", "application/json")
+            .addHeader(Constants.CANVAS_LINK_HEADER, Link.of(linkUrl + "-1", "next").toString()));
+    mockBackEnd.enqueue(
+        new MockResponse().setBody(json2).addHeader("Content-Type", "application/json"));
+    List<CanvasResponses.Term> terms = canvasApi.getTerms();
+    assertEquals(
+        List.of(
+            new CanvasResponses.Term("1", "Spring 2023", "1232"),
+            new CanvasResponses.Term("2", "Wise Spring 2023", "2223SP")),
+        terms);
+    RecordedRequest request = mockBackEnd.takeRequest();
+    assertEquals("/accounts/self/terms?per_page=100", request.getPath());
+    assertEquals("Bearer crosslist-token", request.getHeader("Authorization"));
+    request = mockBackEnd.takeRequest();
+    assertEquals("/paging-1", request.getPath());
+    assertEquals("Bearer crosslist-token", request.getHeader("Authorization"));
+  }
+
+  @Test
+  void testGetTerms_unauthorized() {
+    mockBackEnd.enqueue(new MockResponse().setResponseCode(401));
+    // A 401 here is about the service account's token, so it mustn't look like the user's token
+    // expired to spring-security-canvas-api
+    Exception ex = assertThrows(Exception.class, () -> canvasApi.getTerms());
+    assertFalse(ex instanceof WebClientResponseException);
+  }
+
+  @Test
   void testGetCourseSections_unauthorized() {
     mockBackEnd.enqueue(new MockResponse().setResponseCode(401));
     assertThrows(

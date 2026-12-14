@@ -1,0 +1,12 @@
+{
+  "enrollment_terms": [
+    {
+      "id": 1,
+      "name": "Spring 2023",
+      "sis_term_id": "1232",
+      "start_at": null,
+      "end_at": null,
+      "workflow_state": "active"
+    }
+  ]
+}

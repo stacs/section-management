@@ -1,0 +1,12 @@
+{
+  "enrollment_terms": [
+    {
+      "id": 2,
+      "name": "Wise Spring 2023",
+      "sis_term_id": "2223SP",
+      "start_at": null,
+      "end_at": null,
+      "workflow_state": "active"
+    }
+  ]
+}

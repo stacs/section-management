@@ -18,14 +18,15 @@ The tool uses two kinds of Canvas access.
 | `GET /api/v1/users/:user_id/courses` | The courses the user teaches as a teacher or TA |
 | `GET /api/v1/courses/:course_id/sections` | The sections in each of those courses |
 
-**A service account's token, for crosslisting.** Instructors and TAs can't always crosslist sections themselves, so the crosslist calls use the token of a service account with a limited role.
+**A service account's token, for term SIS IDs and crosslisting.** Canvas only shows a term's SIS ID to users who can read SIS data on the root account, and instructors and TAs can't always crosslist sections themselves. So these calls use the token of a service account with a limited role.
 
 | Call | Used for | Permissions it needs |
 | --- | --- | --- |
+| `GET /api/v1/accounts/self/terms` | The SIS ID of each course's term, which the tool uses to group and filter sections by term | SIS Data - read |
 | `POST /api/v1/sections/:id/crosslist/:new_course_id` | Adding a section to the course | Course Sections - edit, Courses - manage / update |
 | `DELETE /api/v1/sections/:id/crosslist` | Removing a section from the course | Course Sections - edit, Courses - manage / update |
 
-Any error from these two calls, a 401 included, is reported as a failed change for that section. It never sends the user back through authorization, because the user's own token isn't the problem.
+An error from these calls, a 401 included, never sends the user back through authorization, because the user's own token isn't the problem. A failed crosslist call is reported as a failed change for that section.
 
 ## Canvas setup
 
@@ -43,13 +44,14 @@ Any error from these two calls, a 401 included, is reported as a failed change f
    - `GET /api/v1/courses/:id`
    - `GET /api/v1/users/:user_id/courses`
    - `GET /api/v1/courses/:course_id/sections`
-4. Turn the key on. Its client ID and secret go in the tool's API client properties (see [Configuration](#configuration)).
+4. Turn on **Allow Include Parameters**. The tool asks for each course's term with `include[]=term`, and Canvas drops that from scoped tokens without this setting.
+5. Turn the key on. Its client ID and secret go in the tool's API client properties (see [Configuration](#configuration)).
 
-### Crosslist service account
+### Service account
 
 1. **Create the account role.** In the root account, go to Admin > Permissions, open the **Account Roles** tab and add a role, for example `Section Management Service`.
 
-   This has to be an account role, not a course role. An account role lets the service account crosslist in any course in the account without being enrolled.
+   This has to be an account role, not a course role. An account role lets the service account read terms and crosslist in any course in the account without being enrolled.
 
    Turn every permission off, then turn on only these:
 
@@ -57,8 +59,9 @@ Any error from these two calls, a 401 included, is reported as a failed change f
    | --- | --- | --- |
    | Course Sections - edit | Manage Course Sections | `manage_sections_edit` |
    | Courses - manage / update | Manage Courses | `manage_courses_admin` |
+   | SIS Data - read | SIS Data | `read_sis` |
 
-   In each group, leave the other permissions off.
+   In each group, leave the other permissions off. Listing terms needs no permission of its own, because Canvas lets any account admin do it.
 2. **Create the user.** Add a user who isn't enrolled in any course, and add them as an admin of the root account with the new role.
 3. **Create the token.** If the root account limits personal access token creation to admins, the service account can't create its own token, and the Canvas UI has no button for creating one for another user. Use the API instead:
    1. As yourself, run `POST /api/v1/users/:service_user_id/tokens` with `token[purpose]` set and no `token[expires_at]`. Copy the token from the response (`token` or `visible_token`), because Canvas never shows it again.
@@ -86,7 +89,7 @@ The tool reads these properties. Provide the sensitive ones from secrets.
 | `lti.clientId` | The LTI developer key's client ID | Yes |
 | `privateKey` | The tool's RSA private key (PKCS#8 PEM), used to sign messages to Canvas. Use a different key in each environment. | Yes |
 | `api.clientId`, `api.clientSecret` | The API developer key's client ID and secret | Yes |
-| `canvas.crosslistToken` | The crosslist service account's token | Yes |
+| `canvas.crosslistToken` | The service account's token | Yes |
 | `boomi.apiUrl` | The Boomi API URL | |
 | `boomi.apiToken` | The Boomi API token | Yes |
 | `spring_profiles_active` | The Spring profile (`dev` creates the session tables) | |
