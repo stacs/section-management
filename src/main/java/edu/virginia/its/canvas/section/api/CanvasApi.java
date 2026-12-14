@@ -1,6 +1,7 @@
 package edu.virginia.its.canvas.section.api;
 
 import edu.virginia.its.canvas.lti.util.Constants;
+import edu.virginia.its.canvas.section.CanvasApiConfig;
 import edu.virginia.its.canvas.section.model.CanvasResponses.CanvasSection;
 import edu.virginia.its.canvas.section.model.CanvasResponses.Course;
 import edu.virginia.its.canvas.section.model.CanvasResponses.Enrollment;
@@ -11,9 +12,11 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.hateoas.Link;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Component;
@@ -26,26 +29,34 @@ import reactor.core.publisher.Mono;
 public class CanvasApi {
 
   private final WebClient webClient;
+  // Instructors and TAs may not have permission to crosslist sections themselves, so crosslisting
+  // uses a service account's token instead of the user's
+  private final WebClient crosslistWebClient;
   private final Duration requestTimeout;
 
   private static final String INCLUDE = "include[]";
   private static final String PER_PAGE = "per_page";
 
   public CanvasApi(
-      @Value("${ltitool.canvas.apiUrl}") String canvasApiUrl,
-      @Value("${ltitool.canvas.apiToken}") String canvasApiToken,
+      @Qualifier("canvasWebClient") WebClient canvasWebClient,
+      @Value("${canvas.api.base-url}") String canvasApiUrl,
+      @Value("${ltitool.canvas.crosslistToken}") String crosslistToken,
       @Value("${ltitool.canvas.apiTimeout:15}") Integer canvasApiTimeout) {
-    String toolName = this.getClass().getPackage().getImplementationTitle();
-    String toolVersion = this.getClass().getPackage().getImplementationVersion();
-    webClient =
+    webClient = canvasWebClient;
+    crosslistWebClient =
         WebClient.builder()
             .baseUrl(canvasApiUrl)
-            .defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + canvasApiToken)
-            .defaultHeader(HttpHeaders.USER_AGENT, toolName + ":" + toolVersion)
+            .defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + crosslistToken)
+            .defaultHeader(HttpHeaders.USER_AGENT, CanvasApiConfig.userAgent())
             .build();
     requestTimeout = Duration.ofSeconds(canvasApiTimeout);
-    log.info("Canvas API URL: {}", canvasApiUrl);
     log.info("Canvas API Timeout: {}", canvasApiTimeout);
+  }
+
+  // 401s are left as a WebClientResponseException so spring-security-canvas-api can drop the
+  // user's stale token and send them back through authorization
+  private static boolean isErrorOtherThanUnauthorized(HttpStatusCode status) {
+    return status.isError() && status.value() != HttpStatus.UNAUTHORIZED.value();
   }
 
   public Course getCourse(String courseId) {
@@ -100,7 +111,7 @@ public class CanvasApi {
   }
 
   public CanvasSection crosslistSection(String sectionId, String newCourseId) {
-    return webClient
+    return crosslistWebClient
         .post()
         .uri(
             uriBuilder ->
@@ -108,6 +119,9 @@ public class CanvasApi {
                     .path("/sections/{sectionId}/crosslist/{newCourseId}")
                     .build(sectionId, newCourseId))
         .retrieve()
+        // Every error, 401 included, becomes a plain exception. A 401 here means the service
+        // account's token is bad, and spring-security-canvas-api would otherwise drop the user's
+        // own token and send them through reauthorization.
         .onStatus(
             HttpStatusCode::isError,
             response -> {
@@ -123,7 +137,7 @@ public class CanvasApi {
   }
 
   public CanvasSection deCrosslistSection(String sectionId) {
-    return webClient
+    return crosslistWebClient
         .delete()
         .uri(uriBuilder -> uriBuilder.path("/sections/{sectionId}/crosslist").build(sectionId))
         .retrieve()
@@ -162,7 +176,7 @@ public class CanvasApi {
                     .build(courseId, enrollmentId))
         .retrieve()
         .onStatus(
-            HttpStatusCode::isError,
+            CanvasApi::isErrorOtherThanUnauthorized,
             response -> {
               log.warn(
                   "Error removing enrollment '{}' from course '{}', status code given was '{}'",

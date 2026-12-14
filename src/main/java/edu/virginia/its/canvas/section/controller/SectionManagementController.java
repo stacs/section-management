@@ -11,8 +11,11 @@ import edu.virginia.its.canvas.section.model.TermDTO;
 import edu.virginia.its.canvas.section.service.SectionManagementService;
 import edu.virginia.its.canvas.section.service.WaitlistedSectionService;
 import edu.virginia.its.canvas.section.utils.SectionUtils;
+import edu.virginia.lts.canvas.util.CanvasApiAuthorizer;
+import jakarta.servlet.http.HttpServletRequest;
 import java.util.*;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -27,19 +30,23 @@ public class SectionManagementController {
 
   private final WaitlistedSectionService waitlistedSectionService;
 
+  private final CanvasApiAuthorizer canvasApiAuthorizer;
+
   public SectionManagementController(
       SectionManagementService sectionManagementService,
-      WaitlistedSectionService waitlistedSectionService) {
+      WaitlistedSectionService waitlistedSectionService,
+      CanvasApiAuthorizer canvasApiAuthorizer) {
     this.sectionManagementService = sectionManagementService;
     this.waitlistedSectionService = waitlistedSectionService;
+    this.canvasApiAuthorizer = canvasApiAuthorizer;
   }
 
   @GetMapping("/launch")
-  public String launch() {
+  public String launch(Authentication authentication, HttpServletRequest request) {
     // We don't need the token here, but we still call getToken() to ensure the LTI handshake was
     // successful.
     CanvasAuthenticationToken.getToken();
-    return "loading";
+    return canvasApiAuthorizer.redirectIfUnauthorized(authentication, request).orElse("loading");
   }
 
   @GetMapping("/index")

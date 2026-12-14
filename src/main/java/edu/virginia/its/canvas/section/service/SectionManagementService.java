@@ -15,6 +15,7 @@ import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.util.ObjectUtils;
+import org.springframework.web.reactive.function.client.WebClientResponseException;
 
 @Service
 @Slf4j
@@ -124,6 +125,9 @@ public class SectionManagementService {
           && computingId.equals(enrollment.sisUserId())) {
         try {
           canvasApi.deleteUserEnrollment(courseId, enrollment.id());
+        } catch (WebClientResponseException.Unauthorized ex) {
+          // Let spring-security-canvas-api handle reauthorizing the user
+          throw ex;
         } catch (Exception ex) {
           return false;
         }

@@ -25,7 +25,9 @@ import edu.virginia.its.canvas.section.model.TermDTO;
 import edu.virginia.its.canvas.section.service.SectionManagementService;
 import edu.virginia.its.canvas.section.service.WaitlistedSectionService;
 import jakarta.servlet.http.Cookie;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.*;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -33,8 +35,16 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
+import org.springframework.mock.http.client.MockClientHttpRequest;
 import org.springframework.security.core.authority.AuthorityUtils;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.client.OAuth2AuthorizedClient;
+import org.springframework.security.oauth2.client.OAuth2AuthorizedClientService;
+import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
+import org.springframework.security.oauth2.core.OAuth2AccessToken;
 import org.springframework.security.oauth2.core.user.DefaultOAuth2User;
 import org.springframework.security.oauth2.core.user.OAuth2User;
 import org.springframework.session.Session;
@@ -42,6 +52,7 @@ import org.springframework.session.SessionRepository;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.web.reactive.function.client.WebClientResponseException;
 import uk.ac.ox.ctl.lti13.lti.Claims;
 import uk.ac.ox.ctl.lti13.security.oauth2.client.lti.authentication.OidcAuthenticationToken;
 
@@ -54,6 +65,8 @@ class SectionManagementControllerTest {
 
   @Autowired private MockMvc mockMvc;
   @Autowired private SessionRepository<?> sessionRepository;
+  @Autowired private OAuth2AuthorizedClientService authorizedClientService;
+  @Autowired private ClientRegistrationRepository clientRegistrationRepository;
 
   @Test
   void testController_noAuth() throws Exception {
@@ -216,6 +229,70 @@ class SectionManagementControllerTest {
   }
 
   @Test
+  void testLaunch_noCanvasToken() throws Exception {
+    List<String> roles = new ArrayList<>();
+    roles.add("ROLE_INSTRUCTOR");
+    SecurityContextHolder.getContext()
+        .setAuthentication(getToken(roles, "user-without-canvas-token", "123"));
+    // Users without a Canvas API token are sent to Canvas to authorize the tool first
+    this.mockMvc
+        .perform(get("/launch").cookie(sessionCookie(sessionRepository)))
+        .andExpect(status().is3xxRedirection())
+        .andExpect(redirectedUrl("/oauth2/authorization/section-management-canvas-api-key"));
+  }
+
+  @Test
+  void testLaunch_hasCanvasToken() throws Exception {
+    List<String> roles = new ArrayList<>();
+    roles.add("ROLE_INSTRUCTOR");
+    CanvasAuthenticationToken token = getToken(roles, "user-with-canvas-token", "123");
+    SecurityContextHolder.getContext().setAuthentication(token);
+    OAuth2AccessToken accessToken =
+        new OAuth2AccessToken(
+            OAuth2AccessToken.TokenType.BEARER,
+            "canvas-token",
+            Instant.now(),
+            Instant.now().plusSeconds(3600));
+    authorizedClientService.saveAuthorizedClient(
+        new OAuth2AuthorizedClient(
+            clientRegistrationRepository.findByRegistrationId("section-management-canvas-api-key"),
+            token.getName(),
+            accessToken),
+        token);
+
+    this.mockMvc
+        .perform(get("/launch").cookie(sessionCookie(sessionRepository)))
+        .andExpect(status().isOk())
+        .andExpect(view().name("loading"));
+  }
+
+  @Test
+  void testIndex_canvasUnauthorized() throws Exception {
+    List<String> roles = new ArrayList<>();
+    roles.add("ROLE_INSTRUCTOR");
+    SecurityContextHolder.getContext().setAuthentication(getToken(roles, "user", "123"));
+    // The request's host has to match the Canvas API base url for the library to handle the 401
+    MockClientHttpRequest canvasRequest =
+        new MockClientHttpRequest(
+            HttpMethod.GET, URI.create("https://localhost/api/v1/courses/123"));
+    when(sectionManagementService.getCourse("123"))
+        .thenThrow(
+            WebClientResponseException.create(
+                HttpStatus.UNAUTHORIZED,
+                "Unauthorized",
+                HttpHeaders.EMPTY,
+                new byte[0],
+                StandardCharsets.UTF_8,
+                canvasRequest));
+
+    // An expired/revoked Canvas token sends the user back through the launch to reauthorize
+    this.mockMvc
+        .perform(get("/index").cookie(sessionCookie(sessionRepository)))
+        .andExpect(status().is3xxRedirection())
+        .andExpect(redirectedUrl("/launch"));
+  }
+
+  @Test
   void testApplyChanges_noAuth() throws Exception {
     this.mockMvc.perform(post("/apply-changes").with(csrf())).andExpect(status().isForbidden());
   }
@@ -306,6 +383,32 @@ class SectionManagementControllerTest {
 
     verify(waitlistedSectionService, never()).addWaitlistSections(anyString(), anyList());
     verify(waitlistedSectionService, never()).removeWaitlistSections(anyString(), anyList());
+  }
+
+  @Test
+  void testApplyChanges_sectionNotOwnedByUser() throws Exception {
+    List<String> roles = new ArrayList<>();
+    roles.add("ROLE_INSTRUCTOR");
+    String username = "user";
+    String currentCourseId = "123";
+    SecurityContextHolder.getContext()
+        .setAuthentication(getToken(roles, username, currentCourseId));
+    when(sectionManagementService.getUsersTeachingSections(username))
+        .thenReturn(getApplyChangesSections(currentCourseId));
+
+    // Crosslisting uses a service account that can move any section, so sections the user
+    // doesn't teach must be ignored even if they're submitted
+    this.mockMvc
+        .perform(
+            post("/apply-changes")
+                .with(csrf())
+                .param("sectionsToKeep", "1", "2", "3")
+                .param("sectionsToAdd", "999"))
+        .andExpect(status().isOk())
+        .andExpect(model().attribute("sectionsToAdd", empty()));
+
+    verify(sectionManagementService, never()).crosslistSection(any(), anyString());
+    verify(sectionManagementService, never()).deCrosslistSection(any());
   }
 
   private List<SectionDTO> getApplyChangesSections(String currentCourseId) {

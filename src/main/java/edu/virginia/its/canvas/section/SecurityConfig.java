@@ -2,6 +2,7 @@ package edu.virginia.its.canvas.section;
 
 import edu.virginia.its.canvas.lti.roles.CanvasRoleMapper;
 import edu.virginia.its.canvas.lti.util.AuthorizationUtils;
+import edu.virginia.lts.canvas.configurer.CanvasApiConfigurer;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -45,6 +46,7 @@ public class SecurityConfig {
         new Lti13Configurer().grantedAuthoritiesMapper(canvasRoleMapper);
     lti13Configurer.setSecurityContextRepository(new HttpSessionSecurityContextRepository());
     http.with(lti13Configurer, Customizer.withDefaults());
+    http.with(new CanvasApiConfigurer(), Customizer.withDefaults());
     return http.build();
   }
 }

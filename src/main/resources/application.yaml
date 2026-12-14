@@ -30,12 +30,34 @@ spring:
             authorization-grant-type: implicit
             scope: openid
             redirect-uri: "{baseUrl}/lti/login"
+          section-management-canvas-api-key:
+            client-id: ${api.clientId}
+            client-secret: ${api.clientSecret}
+            authorization-grant-type: authorization_code
+            redirect-uri: "{baseUrl}/canvas/oauth2/callback/canvas-api"
+            client-authentication-method: client_secret_post
+            scope:
+              - "url:GET|/api/v1/courses/:id"
+              - "url:GET|/api/v1/users/:user_id/courses"
+              - "url:GET|/api/v1/courses/:course_id/sections"
         provider:
           section-management:
             authorization-uri: ${canvas.baseUrl}/api/lti/authorize_redirect
             token-uri: ${canvas.baseUrl}/login/oauth2/token
             jwk-set-uri: ${canvas.baseUrl}/api/lti/security/jwks
             user-name-attribute: sub
+          section-management-canvas-api-key:
+            authorization-uri: ${canvas.baseUrl}/login/oauth2/auth
+            token-uri: ${canvas.baseUrl}/login/oauth2/token
+
+canvas:
+  api:
+    base-url: ${canvas.apiUrl}
+    default-environment: canvas-api
+    environments:
+      canvas-api:
+        registration-id: section-management-canvas-api-key
+        base-url: ${canvas.apiUrl}
 
 ltitool:
   privateKey: ${privateKey}
@@ -46,7 +68,6 @@ ltitool:
     apiTimeout: 60
     maxSectionsPerRequest: 50
   canvas:
-    apiUrl: ${canvas.apiUrl}
-    apiToken: ${canvas.apiToken}
+    crosslistToken: ${canvas.crosslistToken}
     apiTimeout: 15
   toolName: section-management

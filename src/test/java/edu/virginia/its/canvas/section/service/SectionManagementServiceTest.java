@@ -2,6 +2,7 @@ package edu.virginia.its.canvas.section.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -27,6 +28,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.web.reactive.function.client.WebClientResponseException;
 
 @SpringBootTest
 @ContextConfiguration(classes = {SectionManagementApplication.class, SecurityConfig.class})
@@ -113,6 +115,19 @@ class SectionManagementServiceTest {
 
     when(canvasApi.deCrosslistSection("1")).thenThrow(new RuntimeException("API error"));
     assertFalse(sectionManagementService.deCrosslistSection(section));
+  }
+
+  @Test
+  void testRemoveUserFromCourse_unauthorized() {
+    Enrollment teacher = getEnrollment("1", "TeacherEnrollment", "user");
+    when(canvasApi.getCourseEnrollments("10")).thenReturn(List.of(teacher));
+    when(canvasApi.deleteUserEnrollment("10", "1"))
+        .thenThrow(WebClientResponseException.create(401, "Unauthorized", null, null, null));
+
+    // Rethrown so spring-security-canvas-api can reauthorize the user
+    assertThrows(
+        WebClientResponseException.Unauthorized.class,
+        () -> sectionManagementService.removeUserFromCourse("user", "10"));
   }
 
   @Test

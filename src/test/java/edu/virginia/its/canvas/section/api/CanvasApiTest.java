@@ -1,6 +1,7 @@
 package edu.virginia.its.canvas.section.api;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -24,6 +25,8 @@ import org.springframework.core.io.ClassPathResource;
 import org.springframework.hateoas.Link;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.util.StreamUtils;
+import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.web.reactive.function.client.WebClientResponseException;
 
 @SpringBootTest
 @ContextConfiguration(classes = {SectionManagementApplication.class, SecurityConfig.class})
@@ -38,7 +41,7 @@ class CanvasApiTest {
     mockBackEnd = new MockWebServer();
     mockBackEnd.start();
     String baseUrl = String.format("http://localhost:%s", mockBackEnd.getPort());
-    canvasApi = new CanvasApi(baseUrl, "token", 15);
+    canvasApi = new CanvasApi(WebClient.create(baseUrl), baseUrl, "crosslist-token", 15);
   }
 
   @AfterEach
@@ -109,6 +112,37 @@ class CanvasApiTest {
     mockBackEnd.enqueue(new MockResponse().setResponseCode(404));
     // SectionManagementService relies on this throwing to report the failure to the user
     assertThrows(Exception.class, () -> canvasApi.crosslistSection("5", "2"));
+  }
+
+  @Test
+  void testCrosslistSection_usesCrosslistToken() throws Exception {
+    mockBackEnd.enqueue(
+        new MockResponse().setBody("{}").addHeader("Content-Type", "application/json"));
+    canvasApi.crosslistSection("5", "2");
+    RecordedRequest request = mockBackEnd.takeRequest();
+    assertEquals("Bearer crosslist-token", request.getHeader("Authorization"));
+
+    mockBackEnd.enqueue(
+        new MockResponse().setBody("{}").addHeader("Content-Type", "application/json"));
+    canvasApi.deCrosslistSection("5");
+    request = mockBackEnd.takeRequest();
+    assertEquals("Bearer crosslist-token", request.getHeader("Authorization"));
+  }
+
+  @Test
+  void testCrosslistSection_unauthorized() {
+    mockBackEnd.enqueue(new MockResponse().setResponseCode(401));
+    // A 401 here is about the service account's token, so it mustn't look like the user's token
+    // expired to spring-security-canvas-api
+    Exception ex = assertThrows(Exception.class, () -> canvasApi.crosslistSection("5", "2"));
+    assertFalse(ex instanceof WebClientResponseException);
+  }
+
+  @Test
+  void testGetCourseSections_unauthorized() {
+    mockBackEnd.enqueue(new MockResponse().setResponseCode(401));
+    assertThrows(
+        WebClientResponseException.Unauthorized.class, () -> canvasApi.getCourseSections("10"));
   }
 
   @Test
